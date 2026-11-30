@@ -1,0 +1,36 @@
+# Visual Studio local state
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.db-shm
+*.VC.db-wal
+*.VC.opendb
+*.ipch
+
+# Build output
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+Win32/
+build/
+out/
+*.obj
+*.pdb
+*.ilk
+*.pch
+*.idb
+*.tlog
+*.log
+*.exe
+*.dll
+*.lib
+*.exp
+
+# Local secrets and operating-system files
+.env
+.env.*
+!.env.example
+Thumbs.db
+Desktop.ini
