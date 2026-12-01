@@ -16,7 +16,7 @@ namespace TokenizerNS
 	{
 	public:
 		//功能函数---[一般给外面用]
-
+		Matrix Forward(std::string text);//前向传播函数[输入字符串，输出logits])
 
 		//构造函数[构造这个类要用的函数]
 		void init(std::string text);//初始化

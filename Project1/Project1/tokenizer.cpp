@@ -47,14 +47,11 @@ namespace TokenizerNS
 	//初始化函数
 	void Tokenizer::init(std::string text)
 	{
-		tokens.clear();//清空tokens向量
 		TableEmbedding.resize(256, std::vector<float>(256, 0.0f));//初始化Table为256x256的二维向量，并将所有元素初始化为0
 		PositionEmbedding.resize(MAX_PROCESS_TOKEN_NUM, std::vector<float>(256, 0.0f));//初始化PositionEmbedding为MAX_PROCESS_TOKEN_NUMx256的二维向量，并将所有元素初始化为0.0f
 		this->text = text;
-		for (unsigned char byte : text) {//把字符串中的每个字节转换为uint32_t类型的token，并存储在tokens向量中
-			tokens.push_back(static_cast<uint32_t>(byte));
-		}
-		tokenMessage.resize(tokens.size(), std::vector<float>(256, 0.0f));//初始化tokenMessage为tokens.size()x256的二维向量，并将所有元素初始化为0.0f
+		
+	
 		//初始化Embedding表
 		for (int i = 0; i < 256; ++i) {
 			for (int j = 0; j < 256; ++j) {
@@ -65,6 +62,13 @@ namespace TokenizerNS
 		for (int i = 0; i < MAX_PROCESS_TOKEN_NUM; ++i) {
 			for (int j = 0; j < 256; ++j) {
 				PositionEmbedding[i][j] = randomWeight();
+			}
+		}
+		//初始化WO
+		WO.resize(256, std::vector<float>(256, 0.0f));
+		for (int i = 0; i < 256; ++i) {
+			for (int j = 0; j < 256; ++j) {
+				WO[i][j] = randomWeight();
 			}
 		}
 		//初始化WQ Wk WV
@@ -83,41 +87,8 @@ namespace TokenizerNS
 		gama.resize(256, 1.0f);
 		beta.resize(256, 0.0f);
 
-		//给每个token赋位置信息[赋位置信息的地方]
-		AssignPositionEmbedding();
-		//存储原message
-		Matrix retokenMessage = tokenMessage;
-		//对tokenMessage进行归一化处理
-		for (int i = 0; i < tokenMessage.size(); ++i) {
-			LayerNorm(tokenMessage[i], tokenMessage[i]);
-		}
-		//计算QKV
-		ComputeQKV();
-		ComputeAttentionScores();//计算注意力分数[QKV的]
-		SetResultCode();//设置因果掩码[读到前面的和后面内容无关先]
-		Softmax(score);//softMax函数[将分数转换为权重]
-		attentionOutput = matmul(score, V);//计算注意力输出[score*V]
-		//初始化WO
-		WO.resize(256, std::vector<float>(256, 0.0f));
-		for (int i = 0; i < 256; ++i) {
-			for (int j = 0; j < 256; ++j) {
-				WO[i][j] = randomWeight();
-			}
-		}
-		Matrix projected = matmul(attentionOutput, WO);//计算输出投影[attentionOutput*WO]
-		//初始化result
-		result = tokenMessage;
-		for (int i = 0; i < result.size(); ++i) {
-			for (int j = 0; j < result[i].size(); ++j) {
-				result[i][j] = retokenMessage[i][j] + projected[i][j];//这个地方用retokenMessage是因为要加上原始的tokenMessage[包含位置信息]，而不是归一化后的tokenMessage
-			}
-		}
-		//存储原result 
-		Matrix reResult = result;
-		//对result进行归一化处理
-		for (int i = 0; i < result.size(); ++i) {
-			LayerNorm(result[i], result[i]);
-		}
+		
+		
 		//初始化FFN的参数
 		W1.resize(256, std::vector<float>(1024, 0.0f));
 		for (int i = 0; i < 256; ++i) {
@@ -133,6 +104,52 @@ namespace TokenizerNS
 			}
 		}
 		b2.resize(256, 0.0f);
+		
+		//暂时检查
+		//check();
+			//初始化预测头
+		LogitsInit();
+		
+	}
+	//前向传播函数[输入字符串，输出logits]
+	Matrix Tokenizer::Forward(std::string text) {
+		tokens.clear();//清空tokens向量
+		
+		
+		for (unsigned char byte : text) {//把字符串中的每个字节转换为uint32_t类型的token，并存储在tokens向量中
+			tokens.push_back(static_cast<uint32_t>(byte));
+		}
+
+		tokenMessage.resize(tokens.size(), std::vector<float>(256, 0.0f));//初始化tokenMessage为tokens.size()x256的二维向量，并将所有元素初始化为0.0f
+		//给每个token赋位置信息[赋位置信息的地方]
+		AssignPositionEmbedding();
+		//存储原message
+		Matrix retokenMessage = tokenMessage;
+		//对tokenMessage进行归一化处理
+		for (int i = 0; i < tokenMessage.size(); ++i) {
+			LayerNorm(tokenMessage[i], tokenMessage[i]);
+		}
+		//计算QKV
+		ComputeQKV();
+		ComputeAttentionScores();//计算注意力分数[QKV的]
+		SetResultCode();//设置因果掩码[读到前面的和后面内容无关先]
+		Softmax(score);//softMax函数[将分数转换为权重]
+		attentionOutput = matmul(score, V);//计算注意力输出[score*V]
+		
+		Matrix projected = matmul(attentionOutput, WO);//计算输出投影[attentionOutput*WO]
+		//初始化result
+		result = tokenMessage;
+		for (int i = 0; i < result.size(); ++i) {
+			for (int j = 0; j < result[i].size(); ++j) {
+				result[i][j] = retokenMessage[i][j] + projected[i][j];//这个地方用retokenMessage是因为要加上原始的tokenMessage[包含位置信息]，而不是归一化后的tokenMessage
+			}
+		}
+		//存储原result 
+		Matrix reResult = result;
+		//对result进行归一化处理
+		for (int i = 0; i < result.size(); ++i) {
+			LayerNorm(result[i], result[i]);
+		}
 		//进入前馈神经网络FFN
 		Matrix value = matmul(result, W1);
 		for (int i = 0; i < value.size(); ++i) {
@@ -159,15 +176,19 @@ namespace TokenizerNS
 			}
 		}
 
-		//暂时检查
-		//check();
-		//初始化预测头
-		LogitsInit();
+		//把result给了hidden[预测头的隐藏状态]，以便后续计算logits
+		hidden = result;
+		//对hidden进行归一化处理
+		for (int i = 0; i < hidden.size(); ++i) {
+			LayerNorm(hidden[i], hidden[i]);
+		}
 
 		//调用预测头计算logits
 		Matrix logits = ComputeLogits();
 
 		
+
+		return logits;
 	}
 	//获取随机数
 	float Tokenizer::randomWeight() {
@@ -230,14 +251,14 @@ namespace TokenizerNS
 	//预测头初始化
 	void Tokenizer::LogitsInit() {
 		// 初始化预测头的参数
-		W_vocab.resize(256, std::vector<float>(256, 0.0f));
+		W_vocab.resize(256, std::vector<float>(256, 0.0f));//清空W_vocab
 		for (int i = 0; i < 256; ++i) {
 			for (int j = 0; j < 256; ++j) {
 				W_vocab[i][j] = randomWeight();
 			}
 		}
 		b_vocab.resize(256, 0.0f);
-		hidden.resize(tokens.size(), std::vector<float>(256, 0.0f));
+		hidden.resize(tokens.size(), std::vector<float>(256, 0.0f));//清空hidden
 		for (int i = 0; i < hidden.size(); ++i) {
 			for (int j = 0; j < hidden[i].size(); ++j) {
 				hidden[i][j] = result[i][j];
