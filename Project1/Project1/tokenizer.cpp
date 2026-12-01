@@ -1,11 +1,16 @@
-﻿#include"tokenizer.h"
+﻿/*
+记得后面把损失计算改成所有位置功能计算损失[目前只是ABC 输入AB预测C  后面改成输入AB预测BC效率更高]
+*/
+
+#include"tokenizer.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
 namespace TokenizerNS
 {
-	//功能函数*-------------
+	//功能函数*-------------\---------------------------/----------------------------
+	//归一化函数
 	void Tokenizer::LayerNorm(std::vector<float>& input, std::vector<float>& output)//计算归一化函数
 	{
 		float mean = 0.0f;
@@ -30,6 +35,7 @@ namespace TokenizerNS
 
 
 	}
+	//矩阵乘法函数
 	Matrix Tokenizer::matmul(const Matrix& A, const Matrix& B) {
 		int rowsA = A.size();
 		int colsA = A[0].size();
@@ -109,6 +115,8 @@ namespace TokenizerNS
 		//check();
 			//初始化预测头
 		LogitsInit();
+
+		dW_vocab.resize(256, std::vector<float>(256, 0.0f));//初始化预测头的权重矩阵的梯度为256x256的二维向量，并将所有元素初始化为0.0f
 		
 	}
 	//前向传播函数[输入字符串，输出logits]
@@ -133,7 +141,7 @@ namespace TokenizerNS
 		ComputeQKV();
 		ComputeAttentionScores();//计算注意力分数[QKV的]
 		SetResultCode();//设置因果掩码[读到前面的和后面内容无关先]
-		Softmax(score);//softMax函数[将分数转换为权重]
+		score  = Softmax(score);//softMax函数[将分数转换为权重]
 		attentionOutput = matmul(score, V);//计算注意力输出[score*V]
 		
 		Matrix projected = matmul(attentionOutput, WO);//计算输出投影[attentionOutput*WO]
@@ -189,6 +197,49 @@ namespace TokenizerNS
 		
 
 		return logits;
+	}
+	//反向传播函数[输入字符串，目标字符串，logits]
+	Matrix Tokenizer::Backward(std::string input, std::string target, Matrix logits) {
+		//先计算256个的梯度
+		std::vector<float> grad_logits(256, 0.0f);
+		uint32_t target_token = static_cast<unsigned char>(target[0]);//得到预测的token编号[目标token]
+		Matrix softmax_logits = Softmax(logits);//拿到softmax的概率
+		grad_logits = softmax_logits.back();//获取预测的分布[只拿输入的最后一个来预测下一个字符[这个字符的答案对应的编号的字节]]
+		//对正确答案的那一项-1,反向传播的梯度调整
+		grad_logits[target_token] -= 1.0f;//注意这里是因为更新方向与梯度方向相反的,正数会减小这个值,负数会增大这个值(因为更新规则是新值 = 旧值 - 学习率 * 梯度)
+		//构建一个前面全是0只有后面是有效信息的矩阵[方便后面改成所有位置共同计算的]
+		Matrix grad_logits_matrix(logits.size(), std::vector<float>(logits[0].size(), 0.0f));
+		grad_logits_matrix.back() = grad_logits;
+		return { grad_logits_matrix };//返回梯度表
+	}
+	//预测头的梯度计算[输入logits经过反向传播后的梯度]
+	void Tokenizer::ComputeHeadGradients(Matrix logits_afterBackward) {
+		//取经过反向传播后的logits的最后一行作为预测头的梯度
+		Matrix grad_logits = { logits_afterBackward.back() };
+		Matrix hidden_logits = { hidden.back() };
+		//逐个计算dw
+		for (int i = 0; i < 256; ++i) {
+			for (int j = 0; j < 256; ++j) {
+				dW_vocab[i][j] = hidden_logits[0][i] * grad_logits[0][j];//特称*梯度得到要修改的大小
+			}
+		}
+	}
+	//计算损失函数[输入字符串，目标字符串]
+	float Tokenizer::loss(std::string input, std::string target, Matrix logits) {
+		//这个logits表格的含义:行[输入的256个字节] 列[输出的256字节的概率]
+		//先处理一下logits函数,-最大值每行,防止指数函数计算的时候变的数值离谱(同减一个值经过softmax后无影响)[控制在-无穷~0之间,经过exp函数能之间变成0~1的概率]
+		for (int i = 0; i < logits.size(); ++i) {
+			float maxVal = *std::max_element(logits[i].begin(), logits[i].end());
+			for (int j = 0; j < logits[i].size(); ++j) {
+				logits[i][j] -= maxVal;
+			}
+		}
+		//经过softMax, 变成结果句子的概率
+		Matrix softmax_logits = Softmax(logits);
+		uint32_t target_token = static_cast<unsigned char>(target[0]);//得到预测的token编号[目标token]
+		float probability = softmax_logits.back()[target_token];//获取预测的分布[只拿输入的最后一个来预测下一个字符[这个字符的答案对应的编号的字节]]
+		
+		return -log(probability);//返回损失
 	}
 	//获取随机数
 	float Tokenizer::randomWeight() {
@@ -265,8 +316,19 @@ namespace TokenizerNS
 			}
 		}
 	}
+	//输入字符获取对应的token字节
+	std::vector<uint32_t> Tokenizer::Encode(const std::string& text) const
+	{
+		std::vector<uint32_t> ids;
+		ids.reserve(text.size());
 
-	//构造函数*-------------
+		for (unsigned char byte : text) {
+			ids.push_back(static_cast<uint32_t>(byte));
+		}
+
+		return ids;
+	}
+	//构造函数*-----------------------------------------/----------------------------
 	//计算QKV
 	void Tokenizer::ComputeQKV() {
 		// 计算Q、K、V矩阵
@@ -312,9 +374,10 @@ namespace TokenizerNS
 		}
 	}
 	//softMax函数
-	void Tokenizer::Softmax(Matrix& matrix)
+	Matrix Tokenizer::Softmax(Matrix& matrix)
 	{
-		for (auto& row : matrix) {
+		Matrix softmax_matrix = matrix;
+		for (auto& row : softmax_matrix) {
 			if (row.empty()) {
 				continue;
 			}
@@ -339,5 +402,6 @@ namespace TokenizerNS
 				value /= sum;
 			}
 		}
+		return softmax_matrix;
 	}
 }

@@ -17,12 +17,13 @@ namespace TokenizerNS
 	public:
 		//功能函数---[一般给外面用]
 		Matrix Forward(std::string text);//前向传播函数[输入字符串，输出logits])
-
+		Matrix Backward(std::string input, std::string target, Matrix logits);//反向传播函数[输入字符串，目标字符串，logits]
+		void ComputeHeadGradients(Matrix logits_afterBackward);//计算预测头的梯度
 		//构造函数[构造这个类要用的函数]
 		void init(std::string text);//初始化
 		void ComputeQKV();//创建QKV矩阵单注意力头
 		void ComputeAttentionScores();//计算注意力分数
-
+		float loss(std::string input, std::string target,Matrix logits);//计算损失函数[输入字符串，目标字符串]
 
 		//数据成员---
 		std::string text;//内容
@@ -35,12 +36,13 @@ namespace TokenizerNS
 		void check();//用于暂时调试检查是否正确
 		Matrix ComputeLogits();//预测头(返回预测的token分数来选择回答什么)
 		void LogitsInit();//预测头初始化(初始化预测头的参数)
+		std::vector<uint32_t> Encode(const std::string& text) const;//输入字符获取对应的token字节
 
 		//构造函数
 		float randomWeight();//随机权重函数
 		void AssignPositionEmbedding();//给每个token赋位置信息[赋位置信息的地方]
 		void SetResultCode();//设置因果掩码
-		void Softmax(Matrix& matrix);//softMax函数
+		Matrix Softmax(Matrix& matrix);//softMax函数
 
 		//数据成员---
 		std::vector<uint32_t> tokens;//存储token的vector
@@ -71,6 +73,10 @@ namespace TokenizerNS
 		Matrix W_vocab;//预测头的权重矩阵[256x256]
 		std::vector<float> b_vocab;//预测头的偏置向量[256]
 		Matrix hidden;//预测头的隐藏状态[token.size()x256](模型的内部特征)
+
+		//反向传播参数
+		Matrix dW_vocab;//预测头的权重矩阵的梯度[256x256]
+		Matrix db_vocab;//预测头的偏置向量的梯度[256]
 	};
 
 }
