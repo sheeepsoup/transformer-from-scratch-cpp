@@ -31,6 +31,8 @@ namespace TokenizerNS
 	private:
 		//功能函数---
 		void LayerNorm(std::vector<float>& input, std::vector<float>& output);//归一化函数
+		//[反向传播得到的reuslt]  [反向传播得到的hidden特征]
+		void LayerNormBackward(Matrix &result,Matrix &dhidden);//归一化函数的反向传播
 		Matrix matmul(const Matrix& A, const Matrix& B);
 		float gelu(float x);
 		void check();//用于暂时调试检查是否正确
@@ -77,6 +79,9 @@ namespace TokenizerNS
 		//反向传播参数
 		Matrix dW_vocab;//预测头的权重矩阵的梯度[256x256]
 		Matrix db_vocab;//预测头的偏置向量的梯度[256]
+		Matrix dhidden;//预测头的隐藏状态的梯度[token.size()x256](模型的内部特征的梯度)
+		std::vector<float> dgama;//归一化参数gama的梯度[在归一化里面训练用]
+		std::vector<float> dbeta;//归一化参数beta的梯度[在归一化里面训练用]
 	};
 
 }

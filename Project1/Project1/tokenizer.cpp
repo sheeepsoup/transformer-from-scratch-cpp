@@ -117,6 +117,9 @@ namespace TokenizerNS
 		LogitsInit();
 
 		dW_vocab.resize(256, std::vector<float>(256, 0.0f));//初始化预测头的权重矩阵的梯度为256x256的二维向量，并将所有元素初始化为0.0f
+		//初始化预测头的隐藏状态的梯度为tokens.size()x256的二维向量，并将所有元素初始化为0.0f
+		dhidden.resize(tokens.size(), std::vector<float>(256, 0.0f));
+		db_vocab.resize(tokens.size(), std::vector<float>(256, 0.0f));//初始化预测头的偏置向量的梯度为256维向量，并将所有元素初始化为0.0f
 		
 	}
 	//前向传播函数[输入字符串，输出logits]
@@ -215,14 +218,65 @@ namespace TokenizerNS
 	//预测头的梯度计算[输入logits经过反向传播后的梯度]
 	void Tokenizer::ComputeHeadGradients(Matrix logits_afterBackward) {
 		//取经过反向传播后的logits的最后一行作为预测头的梯度
-		Matrix grad_logits = { logits_afterBackward.back() };
-		Matrix hidden_logits = { hidden.back() };
+		Matrix grad_logits = { logits_afterBackward.back() };//取最后一行作为预测头的梯度[1x256](后面要改)
+		Matrix hidden_logits = { hidden.back() };//取最后一行作为预测头的输入[1x256](后面要改)
 		//逐个计算dw
 		for (int i = 0; i < 256; ++i) {
 			for (int j = 0; j < 256; ++j) {
 				dW_vocab[i][j] = hidden_logits[0][i] * grad_logits[0][j];//特称*梯度得到要修改的大小
 			}
 		}
+		//计算db偏置矩阵
+		for (int j = 0; j < 256; ++j) {
+			db_vocab[0][j] = grad_logits[0][j];//梯度就是要修改的大小
+		}
+		dhidden.assign(hidden.size(), std::vector<float>(256, 0.0f));//初始化dHidden为与hidden相同大小的矩阵，并将所有元素初始化为0.0f
+		for (size_t i = 0; i < hidden.size(); ++i) {//遍历hidden[例如token为ABC,先遍历A->B->C]
+			for (size_t a = 0; a < 256; ++a) {//这个字对应的256个特征
+				for (size_t b = 0; b < 256; ++b) {//第几个候选字节
+					dhidden[i][a] += logits_afterBackward[i][b] * W_vocab[a][b];
+				}
+			}
+		}
+		//将dhidden经过归一化处理,得到reulst梯度
+		//这里归一化由于是反向传播所有不能用之前的函数
+
+		
+
+	}
+	//归一化的反向函数
+	void Tokenizer::LayerNormBackward(Matrix& result, Matrix& dhidden) {
+		//计算均值和方差
+		std::vector<float> mean(result.size(), 0.0f);//存储每一行的均值
+		for (int i = 0; i < result.size(); ++i) {
+			mean[i] = 0.0f;
+			for (int j = 0; j < result[i].size(); ++j) {
+				mean[i] += result[i][j];
+			}
+			mean[i] /= result[i].size();
+		}//计算方差
+		std::vector<float> variance(result.size(), 0.0f);
+		for (int i = 0; i < result.size(); ++i) {
+			variance[i] = 0.0f;
+			for (int j = 0; j < result[i].size(); ++j) {
+				variance[i] += (result[i][j] - mean[i]) * (result[i][j] - mean[i]);
+			}
+			variance[i] /= result[i].size();
+		}
+		std::vector<float> invStd(result.size(), 0.0f);
+		//接下来算标准差的倒数
+		Matrix xhat = result; //xhat = (特征 - 均值) / 标准差
+		for (size_t i = 0; i < result.size(); ++i) {
+			invStd[i] = 1.0f / std::sqrt(variance[i] + 1e-5f);
+
+			for (size_t j = 0; j < result[i].size(); ++j) {
+				xhat[i][j] = (result[i][j] - mean[i]) * invStd[i];
+			}
+		}
+		//result:原始特征
+		//xhat:标准化后的特征
+		//dhidden:交给预测头的特征
+
 	}
 	//计算损失函数[输入字符串，目标字符串]
 	float Tokenizer::loss(std::string input, std::string target, Matrix logits) {
